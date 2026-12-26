@@ -186,9 +186,12 @@ func parseHeaderList(list []string) http.Header {
 }
 
 // runChecks probes all checks with bounded parallelism, preserving order.
+// Progress writes are serialized: os.Stderr is safe on its own, but keeping
+// the writer race-free lets callers (and tests) pass any io.Writer.
 func runChecks(ctx context.Context, p *ws.Prober, checks []check.Check, parallel int, progress bool, stderr io.Writer) []check.Outcome {
 	outcomes := make([]check.Outcome, len(checks))
 	var wg sync.WaitGroup
+	var pw sync.Mutex
 	sem := make(chan struct{}, parallel)
 	for i, c := range checks {
 		wg.Add(1)
@@ -201,7 +204,9 @@ func runChecks(ctx context.Context, p *ws.Prober, checks []check.Check, parallel
 				return
 			}
 			if progress {
+				pw.Lock()
 				fmt.Fprintf(stderr, "probing %s ...\n", c.URL)
+				pw.Unlock()
 			}
 			res, err := p.Probe(ctx, c.URL, c.Send)
 			if err != nil {
