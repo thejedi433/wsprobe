@@ -307,25 +307,24 @@ func TestHopByHopFilter(t *testing.T) {
 	h.Add("Connection", "keep-alive")
 	h.Add("X-Probe", "keep-me")
 	p, _ := New(Options{Timeout: 3 * time.Second, Window: 200 * time.Millisecond, Header: h})
-	var got *http.Request
 	srv := newWSTestServer(t, func(br *bufio.Reader, conn net.Conn, s *wsTestServer) {
 		req, err := testHandshake(br, conn, http.StatusSwitchingProtocols, "")
 		if err == nil {
 			s.record(req)
-			got = req
 		}
 		time.Sleep(50 * time.Millisecond)
 	})
 	if _, err := p.Probe(context.Background(), srv.url(), ""); err != nil {
 		t.Fatal(err)
 	}
+	got := srv.lastRequest()
 	if got == nil {
 		t.Fatal("no request")
 	}
 	if got.Header.Get("X-Probe") != "keep-me" {
 		t.Fatal("custom header dropped")
 	}
-	if got.Header.Values("Connection") != nil && got.Header.Get("Connection") != "Upgrade" {
-		t.Fatalf("Connection leak: %q", got.Header.Get("Connection"))
+	if !strings.EqualFold(got.Header.Get("Connection"), "Upgrade") {
+		t.Fatalf("Connection header wrong: %q", got.Header.Get("Connection"))
 	}
 }
