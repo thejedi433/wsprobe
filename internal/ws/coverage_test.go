@@ -231,14 +231,18 @@ func TestProbeExpiredAtHandshake(t *testing.T) {
 	}
 }
 
-func TestProbeSendAfterPeerClose(t *testing.T) {
-	// Server 101s then closes; a send far past the socket buffer makes the
-	// write surface the RST (dnsprobe's TCP write-error pattern).
+func TestProbeSendWriteTimeout(t *testing.T) {
+	// Server 101s then never reads again: the 16 MiB send fills the TCP
+	// buffers and blocks until the window deadline, so writeFrame fails
+	// deterministically on every OS (the peer-close trick is unreliable on
+	// Windows, which discards the first send after an RST).
 	srv := newWSTestServer(t, func(br *bufio.Reader, conn net.Conn, s *wsTestServer) {
-		_, _ = testHandshake(br, conn, http.StatusSwitchingProtocols, "")
-		conn.Close()
+		if _, err := testHandshake(br, conn, http.StatusSwitchingProtocols, ""); err != nil {
+			return
+		}
+		time.Sleep(5 * time.Second) // hold the socket, read nothing
 	})
-	p, _ := New(Options{Timeout: 10 * time.Second, Window: 5 * time.Second})
+	p, _ := New(Options{Timeout: 30 * time.Second, Window: 300 * time.Millisecond})
 	_, err := p.Probe(context.Background(), srv.url(), strings.Repeat("x", 16<<20))
 	if err == nil || !strings.Contains(err.Error(), "send probe message") {
 		t.Fatalf("want send error, got %v", err)
