@@ -36,6 +36,7 @@ or protocol errors, `3` usage errors.
 | `max_first_ms=N` | first message arrived within N ms of connect start |
 | `echo=str` | a message equals the sent text exactly (pair with `-send`) |
 | `close=1` / `close=0` | server sent / did not send a Close frame |
+| `close=1002` | server closed with that exact code (1000-4999; reserved 1004/1006/1015 and the 1016-1999 range are rejected at parse; a status-less Close frame records 1005) |
 
 A handshake rejected with any status other than 101 fails by default; if you
 want to *assert* a gate (e.g. `status=401` for an auth wall), give an

@@ -408,6 +408,11 @@ func (p *Prober) readMessages(conn net.Conn, br *bufio.Reader, start time.Time, 
 			}
 			if len(f.payload) >= 2 {
 				res.CloseCode = int(beUint16(f.payload))
+			} else {
+				// RFC 6455 §7.4: a status-less Close body means no code was
+				// provided — record 1005 (No Status Received) so a bare close
+				// frame is visible to close=1 / close=1005, not masked as none.
+				res.CloseCode = 1005
 			}
 			return nil
 		case OpText, OpBinary:

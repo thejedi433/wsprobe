@@ -52,8 +52,9 @@ const (
 
 // ParseExpectation parses "type=value" specs. status accepts an exact code or
 // an inclusive range; min_messages and *_ms take non-negative integers;
-// regex values are compiled at parse time; close takes 0 (expect none) or 1
-// (expect the server closed the stream).
+// regex values are compiled at parse time; close takes 0 (expect none), 1
+// (expect any Close frame) or a specific code like 1002 (expect that exact
+// peer close code — RFC 6455 range 1000-4999, reserved values rejected).
 func ParseExpectation(spec string) (Expectation, error) {
 	typ, val, ok := strings.Cut(spec, "=")
 	if !ok {
@@ -85,12 +86,34 @@ func ParseExpectation(spec string) (Expectation, error) {
 		}
 	case KindClose:
 		if val != "0" && val != "1" {
-			return Expectation{}, fmt.Errorf("close: want 0 or 1, got %q", val)
+			if err := validateCloseCode(val); err != nil {
+				return Expectation{}, err
+			}
 		}
 	default:
 		return Expectation{}, fmt.Errorf("unknown expectation type %q", typ)
 	}
 	return Expectation{Type: typ, Value: val, spec: spec}, nil
+}
+
+// closeModes are presence flags; anything else must be a wire-valid close code.
+func validateCloseCode(val string) error {
+	n, err := strconv.Atoi(val)
+	if err != nil || n < 1000 || n > 4999 {
+		return fmt.Errorf("close: want 0, 1 or a close code 1000-4999, got %q", val)
+	}
+	// RFC 6457 §7.4 / RFC 5430: 1006 is protocol-internal (connection died
+	// with no Close frame — indistinguishable from none in our result model),
+	// 1015 was never ratified, 1016-1999 are reserved — asserting them is a
+	// typo. 1005 IS assertable: we normalize a status-less Close frame to it
+	// (its RFC-defined meaning: no code provided).
+	switch {
+	case n == 1004 || n == 1006 || n == 1015:
+		return fmt.Errorf("close: code %d is reserved/protocol-internal, never on the wire", n)
+	case n >= 1016 && n <= 1999:
+		return fmt.Errorf("close: code %d is in the reserved range 1016-1999", n)
+	}
+	return nil
 }
 
 func validateStatus(val string) error {
@@ -212,13 +235,24 @@ func eval(e Expectation, send string, res *ws.Result) *Failure {
 		}
 		return fail(fmt.Sprintf("echo of %q not received", e.Value))
 	case KindClose:
-		want := e.Value == "1"
-		got := res.CloseCode != 0
-		if want != got {
-			if want {
-				return fail("server did not send a close frame")
+		switch e.Value {
+		case "0", "1":
+			want := e.Value == "1"
+			got := res.CloseCode != 0
+			if want != got {
+				if want {
+					return fail("server did not send a close frame")
+				}
+				return fail(fmt.Sprintf("server closed with code %d", res.CloseCode))
 			}
-			return fail(fmt.Sprintf("server closed with code %d", res.CloseCode))
+		default:
+			want, _ := strconv.Atoi(e.Value)
+			if res.CloseCode != want {
+				if res.CloseCode == 0 {
+					return fail(fmt.Sprintf("no close frame (wanted code %d)", want))
+				}
+				return fail(fmt.Sprintf("close code %d != expected %d", res.CloseCode, want))
+			}
 		}
 	}
 	return nil

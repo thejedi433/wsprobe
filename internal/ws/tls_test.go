@@ -250,7 +250,9 @@ func TestProbeEmptyCloseNoCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.CloseCode != 0 {
+	// RFC 6455 §7.4: empty close body = no code provided -> 1005, not 0,
+	// so the close frame stays visible to close=1/close=1005 expectations.
+	if res.CloseCode != 1005 {
 		t.Fatalf("close code %d", res.CloseCode)
 	}
 }

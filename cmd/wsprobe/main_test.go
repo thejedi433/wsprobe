@@ -25,9 +25,10 @@ import (
 // then streams a few text frames. opts: reject (status instead of 101),
 // proto (accept this subprotocol), close (send close frame before idling).
 type testOpts struct {
-	reject  int
-	proto   string
-	closeAt int
+	reject    int
+	proto     string
+	closeAt   int
+	closeCode uint16 // used with closeAt (0 -> 1000)
 }
 
 func startServer(t *testing.T, o testOpts) string {
@@ -74,7 +75,11 @@ func startServer(t *testing.T, o testOpts) string {
 				}
 				if o.closeAt >= 0 {
 					time.Sleep(time.Duration(o.closeAt) * time.Millisecond)
-					conn.Write([]byte{0x88, 0x02, 0x03, 0xE8})
+					code := o.closeCode
+					if code == 0 {
+						code = 1000
+					}
+					conn.Write([]byte{0x88, 0x02, byte(code >> 8), byte(code)})
 				}
 				// keep open until client goes away
 				buf := make([]byte, 64)
@@ -199,6 +204,33 @@ func TestCLIUsageErrors(t *testing.T) {
 		if code := run(args, &out, &errb); code != 3 {
 			t.Errorf("run(%v) exit %d want 3 (stderr=%q)", args, code, errb.String())
 		}
+	}
+}
+
+func TestCLICloseCodeExpectation(t *testing.T) {
+	url := startServer(t, testOpts{closeAt: 10, closeCode: 1002})
+	// exact code hit -> exit 0, and the code flows through to JSON
+	code, sum, errb := runJSON(t, "-json", "-window", "300ms", "-timeout", "3s",
+		"-expect", "close=1002", url)
+	if code != 0 {
+		t.Fatalf("exit %d want 0 stderr=%s summary=%+v", code, errb, sum)
+	}
+	if sum.Results[0].CloseCode != 1002 {
+		t.Fatalf("json close_code %d", sum.Results[0].CloseCode)
+	}
+	// wrong exact code -> exit 1 with a readable detail
+	code, sum, _ = runJSON(t, "-json", "-window", "300ms", "-timeout", "3s",
+		"-expect", "close=1000", url)
+	if code != 1 {
+		t.Fatalf("exit %d want 1 summary=%+v", code, sum)
+	}
+	if len(sum.Results[0].Failures) != 1 ||
+		!strings.Contains(sum.Results[0].Failures[0].Detail, "1002 != expected 1000") {
+		t.Fatalf("failures: %+v", sum.Results[0].Failures)
+	}
+	// reserved code is a usage error -> exit 3
+	if c := run([]string{"-expect", "close=1006", "ws://x"}, &bytes.Buffer{}, &bytes.Buffer{}); c != 3 {
+		t.Fatalf("close=1006 exit %d want 3", c)
 	}
 }
 

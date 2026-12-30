@@ -12,6 +12,7 @@ func TestParseExpectationValid(t *testing.T) {
 		"status=101", "status= 200-299 ", "min_messages=2",
 		"contains=hello", "regex=^ab.*c$", "max_handshake_ms=250",
 		"max_first_ms=100.5", "echo=ping", "close=0", "close=1",
+		"close=1002", "close=1005", "close=4000",
 	}
 	for _, spec := range valid {
 		if _, err := ParseExpectation(spec); err != nil {
@@ -25,7 +26,8 @@ func TestParseExpectationInvalid(t *testing.T) {
 		"status", "status=99", "status=600", "status=300-200",
 		"status=abc", "min_messages=-1", "min_messages=x",
 		"max_first_ms=fast", "contains=", "regex=(", "echo=",
-		"close=2", "bogus=1",
+		"close=2", "close=999", "close=1004", "close=1006", "close=1016",
+		"close=1500", "close=1015", "close=5000", "close=abc", "bogus=1",
 	}
 	for _, spec := range invalid {
 		if _, err := ParseExpectation(spec); err == nil {
@@ -67,6 +69,9 @@ func TestEvalPasses(t *testing.T) {
 	if d := evalOne(t, "close=1", "", rc); d != "" {
 		t.Errorf("close=1 failed: %s", d)
 	}
+	if d := evalOne(t, "close=1000", "", rc); d != "" {
+		t.Errorf("close=1000 failed: %s", d)
+	}
 }
 
 func TestEvalFails(t *testing.T) {
@@ -87,6 +92,8 @@ func TestEvalFails(t *testing.T) {
 		{"echo=x", "y", res(101, "z"), "echo of"},
 		{"close=1", "", res(101), "did not send a close"},
 		{"close=0", "", &ws.Result{StatusCode: 101, CloseCode: 1006}, "closed with code"},
+		{"close=1002", "", &ws.Result{StatusCode: 101, CloseCode: 1006}, "close code 1006 != expected 1002"},
+		{"close=1000", "", res(101), "no close frame (wanted code 1000)"},
 	}
 	for _, tc := range cases {
 		d := evalOne(t, tc.spec, tc.send, tc.r)
